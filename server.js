@@ -7,8 +7,14 @@ const app = express();
 app.use(express.json({ limit: "1mb" }));
 app.use(express.static(path.join(__dirname, "public")));
 
-const client = process.env.OPENAI_API_KEY ? new OpenAI({ apiKey: process.env.OPENAI_API_KEY }) : null;
-const model = process.env.OPENAI_MODEL || "gpt-4.1-mini";
+const apiKey = process.env.ROUTMY_API_KEY;
+const baseURL = "https://api.rout.my/v1";
+
+const client = apiKey
+  ? new OpenAI({ apiKey, baseURL })
+  : null;
+
+const model = process.env.ROUTMY_MODEL || "google/gemini-3.8-flash";
 
 const characterCanon = `
 МИР И ФОРМАТ
