@@ -8,7 +8,6 @@ async function init() {
   const base = await fetch("/api/bootstrap").then(r => r.json());
   state = savedState ? JSON.parse(savedState) : base.state;
 
-  // Миграция старых сохранений.
   if (!state.storyPhase) {
     state.storyPhase = base.state.storyPhase || "daily_life";
     state.storyPhaseLabel = base.state.storyPhaseLabel || "Обычная университетская жизнь";
@@ -119,7 +118,6 @@ function renderStory() {
   $("#mood-label").textContent = (state.mood || "campus").toUpperCase();
   document.body.dataset.mood = state.mood || "campus";
 
-  // Показываем всю историю, а не только последние восемь записей.
   const storyPosts = history
     .map((post, index) => ({ post, index }))
     .filter(item => item.post.mode === "story");
@@ -199,7 +197,6 @@ function openRoom(id) {
   renderRooms();
 }
 
-// Все сообщения выбранного чата остаются доступными для прокрутки.
 function renderMessages() {
   const list = chats[currentRoom] || [];
 
@@ -281,8 +278,19 @@ function esc(s) {
   }[c]));
 }
 
-// Стили архива и кнопок редактирования.
 function installHistoryStyles() {
+  const storyLog = document.getElementById("story-log");
+
+  if (storyLog && !storyLog.closest(".story-archive")) {
+    const archive = document.createElement("details");
+    archive.className = "story-archive";
+    archive.innerHTML = `
+      <summary>АРХИВ ИСТОРИИ <span>Открыть предыдущие события</span></summary>
+    `;
+    storyLog.parentNode.insertBefore(archive, storyLog);
+    archive.appendChild(storyLog);
+  }
+
   if (document.getElementById("archive-edit-styles")) return;
 
   const style = document.createElement("style");
@@ -343,12 +351,48 @@ function installHistoryStyles() {
       background: color-mix(in srgb, var(--accent) 10%, var(--paper));
       opacity: 1;
     }
+
+    .story-archive {
+      margin-top: 14px;
+      border-top: 1px solid var(--line);
+    }
+
+    .story-archive summary {
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 13px 4px;
+      cursor: pointer;
+      list-style: none;
+      color: var(--ink);
+      font-size: 11px;
+      letter-spacing: 1px;
+    }
+
+    .story-archive summary::-webkit-details-marker {
+      display: none;
+    }
+
+    .story-archive summary span {
+      color: var(--muted);
+      font-size: 10px;
+      letter-spacing: 0;
+    }
+
+    .story-archive:not([open]) .story-log {
+      display: none;
+    }
+
+    .story-archive[open] .story-log {
+      max-height: 55vh;
+      overflow-y: auto;
+      padding: 8px 4px;
+    }
   `;
 
   document.head.appendChild(style);
 }
 
-// Редактирование собственного поста в основной истории.
 function editStoryPost(index) {
   const post = history[index];
 
@@ -369,7 +413,6 @@ function editStoryPost(index) {
   toast("Пост изменён. Уже созданная сцена не переписывается.");
 }
 
-// Редактирование собственного сообщения в чате.
 function editChatPost(index) {
   const list = chats[currentRoom] || [];
   const post = list[index];
@@ -387,7 +430,6 @@ function editChatPost(index) {
 
   post.text = text;
 
-  // Обновляем соответствующую запись в общей истории.
   for (let i = history.length - 1; i >= 0; i--) {
     const item = history[i];
 
@@ -459,13 +501,17 @@ async function sendStory() {
   $("#story-send").disabled = true;
   $("#story-send").textContent = "Пишет…";
 
-  history.push({
+  const userPost = {
     mode: "story",
     from: "Хёна",
-    text: message
-  });
+    text: message,
+    time: timeNow()
+  };
 
+  history.push(userPost);
   input.value = "";
+  renderStory();
+  save();
 
   try {
     const data = await request("story", message);
@@ -473,19 +519,22 @@ async function sendStory() {
     applyUpdate(data);
     state.narrative = data.text || state.narrative;
 
-    history.push({
-      mode: "story",
-      from: "Сцена",
-      text: data.text || ""
-    });
+    if (data.text) {
+      history.push({
+        mode: "story",
+        from: "Сцена",
+        text: data.text,
+        time: timeNow()
+      });
+    }
 
     renderAll();
     save();
 
   } catch (e) {
     toast(e.message);
-    history.pop();
-    input.value = message;
+    renderStory();
+    save();
 
   } finally {
     busy = false;
@@ -571,7 +620,6 @@ async function sendChat() {
 }
 
 function applyUpdate(d) {
-  // Сохраняем обновления этапа сюжета.
   if (d.state_patch && typeof d.state_patch === "object") {
     Object.assign(state, d.state_patch);
 
