@@ -258,6 +258,9 @@ const characterCanon = `
 
 const initialState = {
   chapter: 1,
+  storyPhase: "daily_life",
+  storyPhaseLabel: "Обычная университетская жизнь",
+  phaseHistory: [{ phase: "daily_life", reason: "Начало истории: университетская жизнь и первые приготовления к мероприятию." }],
   scene: "Глава 1 — За несколько дней до мероприятия",
   mood: "campus",
   narrative: `Университетский кампус с самого утра жил в непривычном движении. В холле главного корпуса устанавливали стойки для афиш, возле лестницы волонтёры пытались разобраться с коробками декораций, а из приоткрытого актового зала доносились обрывки музыки и чей-то раздражённый голос: репетиция, судя по всему, снова шла не по плану.
@@ -309,11 +312,11 @@ const initialState = {
 };
 
 const characters = [
-  { id: "luka", name: "Лука", role: "Президент студсовета · модель", status: "Влюблён в Хёну", about: "Амбициозный, наблюдательный, расчётливый. За безупречной репутацией скрывается собственническая сторона." },
+    { id: "luka", name: "Лука", role: "Президент студсовета · модель", status: "Влюблён в Хёну", about: "Амбициозный, наблюдательный, расчётливый. За безупречной репутацией скрывается собственническая сторона." },
   { id: "ivan", name: "Иван", role: "Капитан футбольной команды", status: "Лучший друг Луки", about: "Общительный и уверенный; умеет быть серьёзным, когда это действительно нужно." },
   { id: "till", name: "Тилл", role: "Студент · баскетбол", status: "Сложные чувства к Ивану", about: "Упрямый, резкий, соревновательный. Не терпит давления и нарушения границ." },
-  { id: "mizi", name: "Мизи", role: "Студсовет", status: "В отношениях с Суа", about: "Заботливая и инициативная, но не лишена раздражения и собственных проблем." },
-  { id: "sua", name: "Суа", role: "Студентка", status: "В отношениях с Мизи", about: "Умная, язвительная, наблюдательная." },
+  { id: "mizi", name: "Мизи", role: "Студсовет", status: "В отношениях с Суа", about: "Общительная и чуткая, но упрямая, принципиальная и амбициозная. Умеет спорить и не всегда ставит чужие проблемы выше собственных." },
+  { id: "sua", name: "Суа", role: "Студентка", status: "В отношениях с Мизи", about: "Независимая, наблюдательная и принципиальная. Сухой юмор, острый язык и собственные взгляды." },
   { id: "hyunwoo", name: "Хёнву", role: "Старший брат Хёны", status: "Работает", about: "Появляется вне постоянной университетской компании." },
   { id: "dewie", name: "Дьюи", role: "Друг Хёны", status: "Работает", about: "Есть собственные дела и круг общения." },
   { id: "isaac", name: "Исаак", role: "Друг Хёны", status: "Работает", about: "Может появляться по делу, не обязан быть рядом постоянно." }
@@ -346,10 +349,39 @@ const initialChats = {
   council: [{ from: "Мизи", text: "Обновила список задач к мероприятию. Посмотрите, пожалуйста.", time: "14:20" }, { from: "Лука", text: "Посмотрю после встречи с деканатом.", time: "14:23" }]
 };
 
+const STORY_PHASES = [
+  { id: "daily_life", label: "Обычная университетская жизнь" },
+  { id: "event_preparation", label: "Подготовка мероприятия" },
+  { id: "pre_event", label: "Последние дни перед мероприятием" },
+  { id: "event", label: "Университетское мероприятие" },
+  { id: "body_discovered", label: "Обнаружение тела" },
+  { id: "investigation", label: "Расследование" }
+];
+
+function normalizeStoryPhase(value) {
+  return STORY_PHASES.some(phase => phase.id === value) ? value : "daily_life";
+}
+
 function buildPrompt(mode, state, history, extra) {
+  const phase = normalizeStoryPhase(state.storyPhase);
+  const phaseIndex = STORY_PHASES.findIndex(item => item.id === phase);
+  const phaseInfo = STORY_PHASES[phaseIndex];
+
   return `${characterCanon}
 ТЕКУЩЕЕ СОСТОЯНИЕ СЮЖЕТА (считай каноном):
-${JSON.stringify(state)}
+${JSON.stringify({ ...state, storyPhase: phase, storyPhaseLabel: phaseInfo.label })}
+ТЕКУЩИЙ ЭТАП: ${phase} — ${phaseInfo.label}.
+ПЕРЕХОДЫ МЕЖДУ ЭТАПАМИ:
+Порядок строго последовательный: ${STORY_PHASES.map(item => item.id).join(" -> ")}.
+За один ответ разрешён переход максимум на ОДИН следующий этап. Нельзя перескакивать этапы, возвращаться назад или объявлять тело обнаруженным до этапа event.
+Переходи на следующий этап только если события текущего этапа действительно отыграны и это естественно следует из истории. Не продвигай этап только ради ускорения сюжета.
+В режиме chat этап никогда не меняется. В режиме story обычно сохраняй текущий этап; если есть веские сюжетные основания, можешь предложить следующий этап.
+Если текущий этап daily_life — фокус на обычной жизни, знакомстве с ритмом университета и первых разговорах о мероприятии. Не начинай полноценную подготовку раньше времени.
+Если event_preparation — развивай конкретные организационные задачи и самостоятельные действия участников.
+Если pre_event — мероприятие уже близко; завершай подготовку и своди персонажей к событию без искусственной спешки.
+Если event — отыгрывай само мероприятие полноценными сценами. Обнаружение тела возможно только как отдельное обоснованное событие внутри этого этапа; не делай его автоматическим результатом одного сообщения.
+Если body_discovered — зафиксируй факт обнаружения и первые последствия, не раскрывая виновного.
+Если investigation — развивай официальное расследование и последствия.
 РЕЖИМ: ${mode}
 КОНТЕКСТ:
 ${JSON.stringify(history.slice(-24))}
@@ -361,6 +393,8 @@ ${extra}
  "scene":"Краткое название текущей сцены",
  "mood":"campus|evening|tense|crime",
  "chapter": число,
+ "story_phase":"${phase} или только следующий этап из списка",
+ "phase_change_reason":"Почему переход обоснован событиями; пустая строка, если этап не меняется.",
  "timeline_events":[{"title":"...","detail":"...","time":"..."}],
  "new_clues":[{"title":"...","detail":"...","confidence":"подтверждено|предварительно|сомнительно"}],
  "theories":["..."],
@@ -370,6 +404,7 @@ ${extra}
  "chat_messages":[{"from":"Имя персонажа","text":"..."}],
  "memory":"Краткое долговременное резюме новых фактов для следующих сцен"
 }
+Автономно двигай события: в story-режиме персонажи должны не только реагировать на Хёну, но и сами инициировать действия, разговоры, встречи, решения и конфликты. В каждом продолжении добавляй хотя бы одно естественное действие или изменение, возникшее по инициативе персонажа, если это не ломает сцену. Не превращай каждую сцену в расследование или подозрение.
 Не выдумывай улики без событий, не обновляй расследование до появления оснований. Не меняй интенсивность Луки без сюжетного повода. В чат-режиме не пиши за Хёну и не подменяй её ответ. В story-режиме не пиши за Хёну.`
 }
 
@@ -378,7 +413,9 @@ app.get("/api/bootstrap", (req, res) => res.json({ state: initialState, characte
 app.post("/api/turn", async (req, res) => {
   try {
     if (!client) return res.status(500).json({ error: "API-ключ не настроен. Создайте .env по примеру .env.example." });
-    const { mode = "story", state = initialState, history = [], message = "", room = null } = req.body || {};
+    const { mode = "story", state: rawState = initialState, history: rawHistory = [], message = "", room = null } = req.body || {};
+    const state = rawState && typeof rawState === "object" ? rawState : initialState;
+    const history = Array.isArray(rawHistory) ? rawHistory : [];
     const input = [
       { role: "system", content: buildPrompt(mode, state, history, message) },
       { role: "user", content: mode === "chat" ? `Комната: ${room || "личный чат"}. Сообщение Хёны: ${message}` : `Действие/реплика Хёны: ${message}` }
@@ -391,6 +428,47 @@ app.post("/api/turn", async (req, res) => {
     });
     const raw = response.output_text || "{}";
     const data = JSON.parse(raw);
+
+    // Этап сюжета контролируется сервером: чат не меняет его,
+    // а сюжетный режим может продвинуть историю максимум на один этап.
+    const currentPhase = normalizeStoryPhase(state.storyPhase);
+    const currentIndex = STORY_PHASES.findIndex(item => item.id === currentPhase);
+    let nextPhase = currentPhase;
+
+    if (mode !== "chat") {
+      const proposedPhase = normalizeStoryPhase(data.story_phase);
+      const proposedIndex = STORY_PHASES.findIndex(item => item.id === proposedPhase);
+      const hasReason = typeof data.phase_change_reason === "string"
+        && data.phase_change_reason.trim().length >= 12;
+
+      if (hasReason && proposedIndex === currentIndex + 1) {
+        nextPhase = proposedPhase;
+      }
+    }
+
+    const nextPhaseInfo = STORY_PHASES.find(item => item.id === nextPhase);
+    const phaseHistory = Array.isArray(state.phaseHistory) ? [...state.phaseHistory] : [];
+    if (nextPhase !== currentPhase) {
+      phaseHistory.push({
+        phase: nextPhase,
+        reason: String(data.phase_change_reason || "").trim()
+      });
+    }
+
+    data.story_phase = nextPhase;
+    data.story_phase_label = nextPhaseInfo.label;
+    data.state_patch = {
+      storyPhase: nextPhase,
+      storyPhaseLabel: nextPhaseInfo.label,
+      phaseHistory
+    };
+    data.state = {
+      ...state,
+      storyPhase: nextPhase,
+      storyPhaseLabel: nextPhaseInfo.label,
+      phaseHistory
+    };
+
     res.json(data);
   } catch (error) {
     console.error(error);
