@@ -8,15 +8,15 @@ async function init() {
   const base = await fetch("/api/bootstrap").then(r => r.json());
   state = savedState ? JSON.parse(savedState) : base.state;
 
-  // Миграция сохранений, созданных до появления этапов сюжета.
+  // Миграция старых сохранений.
   if (!state.storyPhase) {
     state.storyPhase = base.state.storyPhase || "daily_life";
     state.storyPhaseLabel = base.state.storyPhaseLabel || "Обычная университетская жизнь";
     state.phaseHistory = base.state.phaseHistory || [];
   }
 
-  // Обновляем только нетронутые стартовые данные старой версии, сохраняя прохождение.
   const oldIntro = "Университет жил в привычном предсессионном ритме. В холле главного корпуса уже собирали стойки для афиш, кто-то спорил о расписании репетиций, а волонтёры таскали коробки с декорациями. До большого университетского мероприятия оставалось несколько дней.";
+
   if (!savedState || state.narrative === oldIntro) {
     state.narrative = base.state.narrative;
     state.scene = base.state.scene;
@@ -28,16 +28,19 @@ async function init() {
   chats = savedChats ? JSON.parse(savedChats) : base.chats;
 
   const oldLukaChat = chats.luka?.some(m => m.text === "Ты сегодня уже поела?");
+
   if (!savedChats || oldLukaChat) chats.luka = base.chats.luka;
 
   const lukaRoom = base.rooms.find(r => r.id === "luka");
   const existingLukaRoom = rooms.find(r => r.id === "luka");
+
   if (lukaRoom && existingLukaRoom && (!savedChats || oldLukaChat)) {
     existingLukaRoom.preview = lukaRoom.preview;
   }
 
   history = savedHistory ? JSON.parse(savedHistory) : [];
 
+  installHistoryStyles();
   renderAll();
   bind();
   save();
@@ -116,11 +119,37 @@ function renderStory() {
   $("#mood-label").textContent = (state.mood || "campus").toUpperCase();
   document.body.dataset.mood = state.mood || "campus";
 
-  $("#story-log").innerHTML = history
-    .filter(x => x.mode === "story")
-    .slice(-8)
-    .map(x => `<div class="log-entry">${esc(x.text)}</div>`)
-    .join("");
+  // Показываем всю историю, а не только последние восемь записей.
+  const storyPosts = history
+    .map((post, index) => ({ post, index }))
+    .filter(item => item.post.mode === "story");
+
+  $("#story-log").innerHTML = storyPosts.length
+    ? `<div class="archive-heading">
+         <span class="eyebrow">ПОЛНАЯ ИСТОРИЯ · ${storyPosts.length} ПОСТОВ</span>
+       </div>` +
+      storyPosts.map(({ post, index }) => `
+        <article class="archive-entry">
+          <div class="archive-entry-head">
+            <span class="archive-author">
+              ${post.from === "Хёна" ? "ТВОЙ ПОСТ · ХЁНА" : "ПРОДОЛЖЕНИЕ СЦЕНЫ"}
+            </span>
+
+            ${post.from === "Хёна"
+              ? `<button class="edit-post-btn" data-edit-story="${index}">Редактировать</button>`
+              : ""}
+          </div>
+
+          <div class="log-entry">${esc(post.text)}</div>
+        </article>
+      `).join("")
+    : '<div class="archive-heading"><span class="eyebrow">ИСТОРИЯ ПОКА ПУСТА</span></div>';
+
+  document.querySelectorAll("[data-edit-story]").forEach(button => {
+    button.addEventListener("click", () =>
+      editStoryPost(Number(button.dataset.editStory))
+    );
+  });
 
   $("#clue-count").textContent = state.clues.length;
 }
@@ -132,16 +161,18 @@ function renderLuka() {
 }
 
 function renderRooms() {
-  $("#room-list").innerHTML = rooms.map(r =>
-    `<button class="room-item ${r.id === currentRoom ? "active" : ""}" data-room-id="${r.id}">
+  $("#room-list").innerHTML = rooms.map(r => `
+    <button class="room-item ${r.id === currentRoom ? "active" : ""}" data-room-id="${r.id}">
       <span class="avatar">${r.kind === "group" ? "#" : r.title[0]}</span>
+
       <span class="room-info">
         <b>${esc(r.title)}</b>
         <small>${esc(r.preview)}</small>
       </span>
+
       ${r.unread ? `<span class="unread">${r.unread}</span>` : ""}
-    </button>`
-  ).join("");
+    </button>
+  `).join("");
 
   document.querySelectorAll("[data-room-id]").forEach(b =>
     b.onclick = () => openRoom(b.dataset.roomId)
@@ -152,46 +183,67 @@ function renderRooms() {
 
 function openRoom(id) {
   currentRoom = id;
+
   const r = rooms.find(x => x.id === id);
   if (!r) return;
 
   r.unread = 0;
+
   $("#chat-name").textContent = r.title;
   $("#chat-subtitle").textContent = r.kind === "group"
     ? `групповой чат · ${r.members.length} участников`
     : "личная переписка";
+
   $("#chat-avatar").textContent = r.kind === "group" ? "#" : r.title[0];
 
   renderRooms();
 }
 
+// Все сообщения выбранного чата остаются доступными для прокрутки.
 function renderMessages() {
   const list = chats[currentRoom] || [];
 
-  $("#messages").innerHTML = list.map(m =>
-    `<div class="message ${m.from === "Хёна" ? "mine" : ""}">
-      ${m.from !== "Хёна" ? `<div class="sender">${esc(m.from)}</div>` : ""}
+  $("#messages").innerHTML = list.map((m, index) => `
+    <div class="message ${m.from === "Хёна" ? "mine" : ""}">
+      ${m.from !== "Хёна"
+        ? `<div class="sender">${esc(m.from)}</div>`
+        : ""}
+
       <div class="bubble">${esc(m.text)}</div>
-      <div class="time">${esc(m.time || "")}</div>
-    </div>`
-  ).join("");
+
+      <div class="message-footer">
+        <div class="time">${esc(m.time || "")}</div>
+
+        ${m.from === "Хёна"
+          ? `<button class="edit-post-btn" data-edit-chat="${index}">Изменить</button>`
+          : ""}
+      </div>
+    </div>
+  `).join("");
+
+  document.querySelectorAll("[data-edit-chat]").forEach(button => {
+    button.addEventListener("click", () =>
+      editChatPost(Number(button.dataset.editChat))
+    );
+  });
 
   $("#messages").scrollTop = $("#messages").scrollHeight;
 }
 
 function renderCharacters() {
-  $("#character-grid").innerHTML = characters.map(c =>
-    `<article class="character-card">
+  $("#character-grid").innerHTML = characters.map(c => `
+    <article class="character-card">
       <div class="character-top">
         <span class="eyebrow">PROFILE / ${c.id.toUpperCase()}</span>
         <span class="avatar">${c.name[0]}</span>
       </div>
+
       <h2>${esc(c.name)}</h2>
       <div class="role">${esc(c.role)}</div>
       <p>${esc(c.about)}</p>
       <div class="status">${esc(c.status)}</div>
-    </article>`
-  ).join("");
+    </article>
+  `).join("");
 }
 
 function renderInvestigation() {
@@ -200,11 +252,13 @@ function renderInvestigation() {
       ? items.map(x =>
           typeof x === "string"
             ? `<div class="record"><p>${esc(x)}</p></div>`
-            : `<div class="record">
+            : `
+              <div class="record">
                 <b>${esc(x.title || "Событие")}</b>
                 <p>${esc(x.detail || "")}</p>
                 <small>${esc(x.time || x.confidence || "")}</small>
-              </div>`
+              </div>
+            `
         ).join("")
       : `<div class="empty-note">${empty}</div>`;
 
@@ -225,6 +279,140 @@ function esc(s) {
     '"': "&quot;",
     "'": "&#39;"
   }[c]));
+}
+
+// Стили архива и кнопок редактирования.
+function installHistoryStyles() {
+  if (document.getElementById("archive-edit-styles")) return;
+
+  const style = document.createElement("style");
+  style.id = "archive-edit-styles";
+
+  style.textContent = `
+    .archive-heading {
+      padding: 18px 0 10px;
+    }
+
+    .archive-entry {
+      border-bottom: 1px solid var(--line);
+      padding: 8px 0 12px;
+    }
+
+    .archive-entry-head,
+    .message-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .archive-author {
+      color: var(--accent);
+      font: 9px 'DM Mono';
+      letter-spacing: 1px;
+    }
+
+    .archive-entry .log-entry {
+      border: 0;
+      padding: 10px 0 5px;
+    }
+
+    .edit-post-btn {
+      border: 1px solid var(--line);
+      background: transparent;
+      color: var(--accent);
+      padding: 4px 8px;
+      font-size: 9px;
+      cursor: pointer;
+    }
+
+    .message-footer {
+      margin-top: 5px;
+    }
+
+    .message-footer .time {
+      margin: 0;
+    }
+
+    .message .edit-post-btn {
+      opacity: .75;
+    }
+
+    .message .edit-post-btn:hover,
+    .edit-post-btn:hover {
+      background: color-mix(in srgb, var(--accent) 10%, var(--paper));
+      opacity: 1;
+    }
+  `;
+
+  document.head.appendChild(style);
+}
+
+// Редактирование собственного поста в основной истории.
+function editStoryPost(index) {
+  const post = history[index];
+
+  if (!post || post.mode !== "story" || post.from !== "Хёна") return;
+
+  const edited = prompt("Измени свой пост:", post.text);
+  if (edited === null) return;
+
+  const text = edited.trim();
+
+  if (!text) return toast("Пост не может быть пустым.");
+
+  post.text = text;
+
+  save();
+  renderStory();
+
+  toast("Пост изменён. Уже созданная сцена не переписывается.");
+}
+
+// Редактирование собственного сообщения в чате.
+function editChatPost(index) {
+  const list = chats[currentRoom] || [];
+  const post = list[index];
+
+  if (!post || post.from !== "Хёна") return;
+
+  const oldText = post.text;
+  const edited = prompt("Измени своё сообщение:", oldText);
+
+  if (edited === null) return;
+
+  const text = edited.trim();
+
+  if (!text) return toast("Сообщение не может быть пустым.");
+
+  post.text = text;
+
+  // Обновляем соответствующую запись в общей истории.
+  for (let i = history.length - 1; i >= 0; i--) {
+    const item = history[i];
+
+    if (
+      item.mode === "chat" &&
+      item.room === currentRoom &&
+      item.from === "Хёна" &&
+      item.text === oldText
+    ) {
+      item.text = text;
+      break;
+    }
+  }
+
+  const room = rooms.find(r => r.id === currentRoom);
+
+  if (room && index === list.length - 1) {
+    room.preview = text;
+  }
+
+  save();
+  renderMessages();
+  renderRooms();
+
+  toast("Сообщение изменено. Ответ собеседника остаётся прежним.");
 }
 
 function timeNow() {
@@ -255,7 +443,9 @@ async function request(mode, message, room) {
   });
 
   const data = await res.json();
+
   if (!res.ok) throw new Error(data.error || "Ошибка запроса");
+
   return data;
 }
 
@@ -269,11 +459,17 @@ async function sendStory() {
   $("#story-send").disabled = true;
   $("#story-send").textContent = "Пишет…";
 
-  history.push({ mode: "story", from: "Хёна", text: message });
+  history.push({
+    mode: "story",
+    from: "Хёна",
+    text: message
+  });
+
   input.value = "";
 
   try {
     const data = await request("story", message);
+
     applyUpdate(data);
     state.narrative = data.text || state.narrative;
 
@@ -285,10 +481,12 @@ async function sendStory() {
 
     renderAll();
     save();
+
   } catch (e) {
     toast(e.message);
     history.pop();
     input.value = message;
+
   } finally {
     busy = false;
     $("#story-send").disabled = false;
@@ -306,6 +504,7 @@ async function sendChat() {
   $("#chat-send").disabled = true;
 
   const room = currentRoom;
+
   chats[room] = chats[room] || [];
 
   chats[room].push({
@@ -326,6 +525,7 @@ async function sendChat() {
 
   try {
     const data = await request("chat", message, room);
+
     applyUpdate(data);
 
     (data.chat_messages || []).forEach(m => {
@@ -352,15 +552,18 @@ async function sendChat() {
     });
 
     const r = rooms.find(x => x.id === room);
+
     if (r) r.preview = chats[room].slice(-1)[0].text;
 
     renderAll();
     openRoom(room);
     save();
+
   } catch (e) {
     toast(e.message);
     chats[room].pop();
     renderMessages();
+
   } finally {
     busy = false;
     $("#chat-send").disabled = false;
@@ -368,14 +571,14 @@ async function sendChat() {
 }
 
 function applyUpdate(d) {
-  // Сервер возвращает state_patch с актуальным этапом сюжета.
-  // Сохраняем его в общем состоянии, чтобы этап не сбрасывался между запросами.
+  // Сохраняем обновления этапа сюжета.
   if (d.state_patch && typeof d.state_patch === "object") {
     Object.assign(state, d.state_patch);
+
   } else if (d.state && typeof d.state === "object") {
-    // Совместимость с ответами сервера, возвращающими полный state.
     if (d.state.storyPhase) state.storyPhase = d.state.storyPhase;
     if (d.state.storyPhaseLabel) state.storyPhaseLabel = d.state.storyPhaseLabel;
+
     if (Array.isArray(d.state.phaseHistory)) {
       state.phaseHistory = d.state.phaseHistory;
     }
@@ -398,11 +601,15 @@ function applyUpdate(d) {
   });
 
   (d.theories || []).forEach(x => {
-    if (!state.theories.includes(x)) state.theories.push(x);
+    if (!state.theories.includes(x)) {
+      state.theories.push(x);
+    }
   });
 
   (d.questions || []).forEach(x => {
-    if (!state.questions.includes(x)) state.questions.push(x);
+    if (!state.questions.includes(x)) {
+      state.questions.push(x);
+    }
   });
 
   Object.assign(state.relationships, d.relationship_updates || {});
@@ -419,6 +626,7 @@ function applyUpdate(d) {
   }
 
   if (d.memory) state.recentEvents.push(d.memory);
+
   state.recentEvents = state.recentEvents.slice(-40);
 }
 
