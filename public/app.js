@@ -393,24 +393,71 @@ function installHistoryStyles() {
   document.head.appendChild(style);
 }
 
-function editStoryPost(index) {
+async function editStoryPost(index) {
   const post = history[index];
 
   if (!post || post.mode !== "story" || post.from !== "Хёна") return;
 
-  const edited = prompt("Измени свой пост:", post.text);
+  if (!post.stateBefore) {
+    return toast("Это старое сообщение. Его нельзя переписать автоматически.");
+  }
+
+  const edited = prompt("Измени своё сообщение:", post.text);
   if (edited === null) return;
 
   const text = edited.trim();
 
   if (!text) return toast("Пост не может быть пустым.");
+  if (busy) return;
 
-  post.text = text;
+  const oldHistory = JSON.parse(JSON.stringify(history));
+  const oldState = JSON.parse(JSON.stringify(state));
 
-  save();
-  renderStory();
+  busy = true;
+  $("#story-send").disabled = true;
+  $("#story-send").textContent = "Переписываем сцену…";
 
-  toast("Пост изменён. Уже созданная сцена не переписывается.");
+  try {
+    state = JSON.parse(JSON.stringify(post.stateBefore));
+    history = history.slice(0, index + 1);
+    history[index].text = text;
+
+    renderAll();
+    save();
+
+    const data = await request("story", text);
+
+    applyUpdate(data);
+    state.narrative = data.text || state.narrative;
+
+    if (data.text) {
+      history.push({
+        mode: "story",
+        from: "Сцена",
+        text: data.text,
+        time: timeNow()
+      });
+    }
+
+    renderAll();
+    save();
+
+    toast("Сцена переписана.");
+
+  } catch (e) {
+    history = oldHistory;
+    state = oldState;
+
+    renderAll();
+    save();
+
+    toast("Ошибка: " + e.message);
+
+  } finally {
+    busy = false;
+    $("#story-send").disabled = false;
+    $("#story-send").textContent = "Продолжить ↗";
+  }
 }
 
 function editChatPost(index) {
@@ -502,11 +549,12 @@ async function sendStory() {
   $("#story-send").textContent = "Пишет…";
 
   const userPost = {
-    mode: "story",
-    from: "Хёна",
-    text: message,
-    time: timeNow()
-  };
+  mode: "story",
+  from: "Хёна",
+  text: message,
+  time: timeNow(),
+  stateBefore: JSON.parse(JSON.stringify(state))
+};
 
   history.push(userPost);
   input.value = "";
